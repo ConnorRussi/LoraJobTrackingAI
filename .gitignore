@@ -1,0 +1,35 @@
+# Ignore environment variables
+.env
+
+# Ignore LoRA adapters and checkpoints (local AI data)
+lora-email-json/
+lora-email-json-adapter/
+
+# Ignore Python virtual environments
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Ignore model weights, checkpoints, and large data
+*.safetensors
+*.pt
+*.pth
+*.bin
+*.ckpt
+
+# Ignore logs and test outputs
+*.log
+inference_failures.log
+
+# Ignore OS and editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+
+# Ignore Jupyter notebook checkpoints
+.ipynb_checkpoints/

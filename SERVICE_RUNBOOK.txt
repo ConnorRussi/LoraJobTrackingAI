@@ -1,0 +1,90 @@
+Email JSON Extraction Service — Runbook (Windows PowerShell)
+
+Purpose: Start, verify, and stop the FastAPI microservice that serves your LLaMA+LoRA model.
+
+Prerequisites:
+- Working directory: C:\AI
+- Interpreter: C:\Users\conno\miniconda3\python.exe (Conda base with model deps)
+- Config: .env contains HFToken and optional settings
+
+— Start (Foreground) —
+Explanation: Run the server in the current terminal and keep logs visible. Press CTRL+C to stop.
+Command:
+  C:\Users\conno\miniconda3\python.exe -m uvicorn server:app --host 127.0.0.1 --port 8000
+Parameters:
+- python.exe: The Python interpreter used to run uvicorn.
+- -m uvicorn: Invokes the uvicorn module via Python (no direct exe needed).
+- server:app: ASGI app path; module name is "server" and the FastAPI instance is "app".
+- --host 127.0.0.1: Bind only to local machine. Use 0.0.0.0 for LAN access.
+- --port 8000: TCP port to listen on. Change if needed.
+
+— Start (Background via Start-Process) —
+Explanation: Launch the server in a separate minimized window so it keeps running independently.
+Command:
+  Start-Process -FilePath C:\Users\conno\miniconda3\python.exe \
+    -ArgumentList '-m','uvicorn','server:app','--host','127.0.0.1','--port','8000' \
+    -WorkingDirectory 'C:\AI' -WindowStyle Minimized
+Parameters:
+- -FilePath: Path to the Python interpreter.
+- -ArgumentList: Each argument token passed to Python; together they run uvicorn with server:app.
+- -WorkingDirectory 'C:\AI': Ensures the server module can be imported; critical on Windows.
+- -WindowStyle Minimized: Starts with a minimized window to reduce clutter.
+
+— Start (Background via Start-Job) —
+Explanation: Run inside a PowerShell background job. Useful temporarily; less ideal for long-running servers.
+Command:
+  Start-Job -Name ApiServer -ScriptBlock { Set-Location C:\AI; C:\Users\conno\miniconda3\python.exe -m uvicorn server:app --host 127.0.0.1 --port 8000 }
+Parameters:
+- -Name ApiServer: Gives the job a name to manage it later.
+- -ScriptBlock { ... }: Commands run in the background; Set-Location sets the working directory.
+
+Check logs (Job):
+  Receive-Job -Name ApiServer -Keep
+
+Stop job:
+  Stop-Job -Name ApiServer
+  Remove-Job -Name ApiServer
+
+— Health Check —
+Explanation: Confirm the service is listening and healthy.
+Command:
+  Invoke-RestMethod -Method GET -Uri http://127.0.0.1:8000/health | ConvertTo-Json -Depth 5
+Parameters:
+- -Method GET: HTTP GET request.
+- -Uri: The health endpoint URL.
+- ConvertTo-Json -Depth 5: Pretty-print the JSON response.
+
+— Generate Request —
+Explanation: Send an email body to extract JSON. Returns parsed array and raw text.
+Command:
+  $body = @{ email = "Thanks for applying to ACME. Please complete the CodeSignal assessment."; max_new_tokens = 64; temperature = 0.0 } | ConvertTo-Json
+  Invoke-RestMethod -Method POST -Uri http://127.0.0.1:8000/generate -ContentType 'application/json' -Body $body | ConvertTo-Json -Depth 5
+Parameters:
+- $body: Request payload with email text and generation options.
+- -Method POST: HTTP POST request.
+- -ContentType 'application/json': Tell the server we are sending JSON.
+- -Body $body: The JSON payload.
+
+— Stop Server (Foreground) —
+Explanation: If the server is running in the current terminal, press CTRL+C.
+
+— Stop Server (Background Process) —
+Explanation: Terminate the uvicorn/python process launched by Start-Process.
+Commands:
+  Get-Process python | Where-Object { $_.Path -eq 'C:\Users\conno\miniconda3\python.exe' } | Stop-Process
+Parameters:
+- Get-Process python: List Python processes.
+- Where-Object { $_.Path -eq '...' }: Filter to the specific interpreter path.
+- Stop-Process: Terminate the process.
+
+— Configuration Notes —
+- .env (in C:\AI): Holds HFToken and optional settings.
+  HFToken=hf_...  (required for gated model access)
+  API_KEY=change_me  (optional; enables X-API-Key header enforcement)
+  ALLOW_ORIGINS=http://localhost:3000,*  (optional; CORS origins list)
+- If API_KEY is set, include header: X-API-Key: change_me
+
+— Troubleshooting —
+- "Could not import module 'server'": Ensure WorkingDirectory is C:\AI (use Set-Location or -WorkingDirectory).
+- Unable to connect: Check firewall rules, confirm uvicorn logs show "running on http://...".
+- GPU/quantization issues: Keep using the Conda interpreter that already runs run_inference.py.

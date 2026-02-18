@@ -1,0 +1,6 @@
+fastapi>=0.111
+uvicorn[standard]>=0.30
+python-dotenv>=1.0
+# The following are expected to already be present in your environment based on your existing scripts:
+# transformers, peft, accelerate, torch, bitsandbytes
+# If missing, install as needed (note: bitsandbytes typically requires Linux + CUDA).

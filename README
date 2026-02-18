@@ -1,0 +1,7 @@
+to start server: C:\Users\conno\miniconda3\python.exe -m uvicorn server:app --host 127.0.0.1 --port 8000
+
+to open up cloudflare tunnel and allow connections: cloudflared tunnel run ai-api
+
+Train AI: python trainLora.py    
+test AI: python run_inference.py
+
