@@ -1,3 +1,410 @@
+# LoraJobTrackingAI
+
+A locally hosted LLaMA model fine tuned with LoRA to turn unstructured recruiting emails into structured job application data.
+
+This is the AI service behind my [AI Job Application Tracker](https://loraai.onrender.com/).
+
+The goal of the project was simple: I was applying to enough internships that manually keeping a spreadsheet updated was becoming unrealistic. Most of the information I needed already existed in my inbox, but recruiting emails vary significantly between companies.
+
+I wanted to see if I could train a small language model to understand those emails and automatically determine:
+
+* Company
+* Job title
+* Current hiring stage
+
+Rather than sending my emails to a commercial LLM API, I also wanted the additional challenge of fine tuning and hosting the model myself.
+
+## Live Application
+
+https://loraai.onrender.com/
+
+Full stack application repository:
+
+https://github.com/ConnorRussi/LoraAI
+
+## Example
+
+The model can take an email such as:
+
+```text
+Hi Connor,
+
+Thank you for applying for our Software Engineering Intern position.
+
+We would like to invite you to complete the next step in our interview
+process through CodeSignal.
+```
+
+and return structured JSON:
+
+```json
+[
+  {
+    "job": "Software Engineering Intern",
+    "company": "Example Company",
+    "status": "Technical assessment"
+  }
+]
+```
+
+The model recognizes several stages of the hiring process including:
+
+```text
+applied
+Technical assessment
+interviewing
+offered
+rejected
+other
+UnSure
+```
+
+Emails that do not appear to relate to a job application can also be identified instead of automatically creating a job entry.
+
+## How It Works
+
+The system has two major pieces.
+
+```text
+Recruiting Email
+       |
+       v
+Job Tracking Web Application
+       |
+       v
+Express Backend
+       |
+       v
+Authenticated API Request
+       |
+       v
+Cloudflare Tunnel
+       |
+       v
+FastAPI Service
+       |
+       v
+LLaMA 2 7B + LoRA Adapter
+       |
+       v
+Structured JSON
+       |
+       v
+Job Application Tracker
+```
+
+The web application is hosted separately on Render.
+
+The AI service runs on my own personal machine. A Cloudflare Tunnel allows the deployed application to communicate with the FastAPI service without directly exposing my machine to the public internet.
+
+## Fine Tuning
+
+I used **LLaMA 2 7B** as the base model and applied **LoRA, or Low Rank Adaptation**, to specialize it for extracting structured information from recruiting emails.
+
+The training examples consist of an email paired with the expected structured output:
+
+```json
+{
+  "input": "Recruiting email text...",
+  "output": "[{\"job\": \"Software Engineer Intern\", \"company\": \"Example\", \"status\": \"applied\"}]"
+}
+```
+
+Instead of retraining the entire 7 billion parameter model, LoRA adds a relatively small number of trainable parameters to selected layers of the network.
+
+For this project, I applied LoRA to the model's attention query and value projections:
+
+```python
+target_modules=["q_proj", "v_proj"]
+```
+
+with:
+
+```text
+LoRA rank: 16
+LoRA alpha: 32
+LoRA dropout: 0.05
+```
+
+The base model is loaded using 4 bit quantization so that training and inference can run on much smaller consumer hardware.
+
+## Why LoRA
+
+A major goal of this project was learning how to fine tune and deploy a model myself instead of treating an external model API as a black box.
+
+Training every parameter of a 7B parameter model would have required significantly more compute than I had available.
+
+LoRA allowed me to specialize the model for a narrow extraction task while keeping the amount of trainable data small enough to work with my own hardware.
+
+The result is not intended to be a general purpose language model. It is a model specialized around one job:
+
+**Turn recruiting emails into structured application data.**
+
+## Training Pipeline
+
+The training process is built using:
+
+* PyTorch
+* Hugging Face Transformers
+* PEFT
+* TRL
+* BitsAndBytes
+* Hugging Face Datasets
+
+The pipeline:
+
+1. Loads the labeled recruiting email dataset
+2. Loads the LLaMA 2 7B base model
+3. Quantizes the base model to 4 bit precision
+4. Prepares the model for low precision training
+5. Adds LoRA adapters to selected attention layers
+6. Formats each training example into an instruction, input, and response
+7. Runs supervised fine tuning
+8. Saves the trained LoRA adapter separately from the base model
+
+The prompt format used during training is also reused during inference so that the deployed model sees the same structure it was trained on.
+
+```text
+### Instruction:
+Extract the job information and return structured JSON.
+
+### Input:
+<email>
+
+### Response:
+<structured JSON>
+```
+
+## Local Inference Service
+
+The trained model is served through a separate **FastAPI microservice**.
+
+The service loads:
+
+```text
+LLaMA 2 7B base model
+        +
+Trained LoRA adapter
+        =
+Job email extraction model
+```
+
+The main endpoint is:
+
+```text
+POST /generate
+```
+
+Example request:
+
+```json
+{
+  "email": "Thank you for applying for our Software Engineer Intern position...",
+  "max_new_tokens": 128,
+  "temperature": 0.0
+}
+```
+
+Example response:
+
+```json
+{
+  "result": [
+    {
+      "job": "Software Engineer Intern",
+      "company": "Example Company",
+      "status": "applied"
+    }
+  ],
+  "raw_text": "[{\"job\":\"Software Engineer Intern\",\"company\":\"Example Company\",\"status\":\"applied\"}]"
+}
+```
+
+Inference defaults to a temperature of `0.0` because this is primarily a structured extraction problem where consistency is more useful than creativity.
+
+The service also includes:
+
+* API key authentication
+* CORS configuration
+* Health checks
+* Batch inference
+* JSON parsing
+* Configurable generation settings
+* GPU memory management
+
+## Running on Consumer Hardware
+
+One of the more interesting challenges with this project was getting a 7B parameter model to run reliably on my personal hardware.
+
+I used 4 bit quantization and memory saving techniques including:
+
+```text
+4 bit NF4 quantization
+Gradient checkpointing
+8 bit optimizer
+Small training batches
+Gradient accumulation
+```
+
+The inference service also manages GPU memory automatically.
+
+When the AI has been inactive for a configured amount of time, the service unloads the model and clears CUDA memory. When a new request arrives, the model can be loaded again for inference.
+
+This was useful because the machine running the model is also my personal computer rather than a dedicated inference server.
+
+## API
+
+### Health Check
+
+```text
+GET /health
+```
+
+Response:
+
+```json
+{
+  "status": "ok"
+}
+```
+
+### Generate
+
+```text
+POST /generate
+```
+
+Processes one recruiting email.
+
+### Batch Generate
+
+```text
+POST /generate_batch
+```
+
+Processes multiple emails while enforcing a configurable maximum batch size to avoid GPU memory issues.
+
+## Repository Structure
+
+```text
+LoraJobTrackingAI/
+|
+|__ trainLora.py
+|     Fine tunes LLaMA 2 using LoRA
+|
+|__ run_inference.py
+|     Runs local inference against the trained adapter
+|
+|__ ai_service.py
+|     Loads the model and manages inference and GPU resources
+|
+|__ server.py
+|     FastAPI service exposing the model over HTTP
+|
+|__ data.jsonl
+|     Labeled training examples
+|
+|__ test.jsonl
+|     Evaluation and testing examples
+|
+|__ bench_batch.py
+|     Batch inference benchmarking
+|
+|__ diagnostics.py
+|     Runtime and performance diagnostics
+|
+|__ requirements-api.txt
+|     Python dependencies for the inference service
+|
+|__ README_API.md
+|     Detailed API setup instructions
+```
+
+## Running the Service
+
+### Requirements
+
+You will need:
+
+* Python 3.10+
+* PyTorch
+* CUDA compatible GPU recommended
+* Hugging Face access to LLaMA 2
+* A trained LoRA adapter
+
+Install the API dependencies:
+
+```bash
+pip install -r requirements-api.txt
+```
+
+Configure environment variables:
+
+```env
+HFToken=your_hugging_face_token
+
+BASE_MODEL_ID=meta-llama/Llama-2-7b-hf
+ADAPTER_PATH=./lora-email-json-adapter
+
+API_KEY=your_api_key
+ALLOW_ORIGINS=http://localhost:3000
+```
+
+Start the FastAPI service:
+
+```bash
+python -m uvicorn server:app --host 127.0.0.1 --port 8000
+```
+
+The service will be available at:
+
+```text
+http://127.0.0.1:8000
+```
+
+## Cloudflare Tunnel
+
+For the deployed application, I use a Cloudflare Tunnel to securely expose the local inference API.
+
+The local service itself continues running on my machine:
+
+```text
+127.0.0.1:8000
+```
+
+Cloudflare provides the public connection that the deployed web application can use to reach it.
+
+This allows me to keep model inference on my own hardware while still connecting it to a publicly accessible application.
+
+## Current Status
+
+This is a personal prototype and not a production extraction system.
+
+The model performs well on the types of recruiting emails it was trained and tested around, but it is not perfect and will encounter email formats it does not correctly interpret.
+
+That limitation became one of the more useful lessons from this project. Building the model was only part of the problem. I also had to think about structured outputs, inconsistent generations, API design, GPU limitations, application integration, and what deterministic logic should exist around the model.
+
+The full application includes additional similarity logic to handle slight differences between generated company names and job titles rather than assuming every model output is perfectly consistent.
+
+## What I Learned
+
+This was one of my first projects where I took an AI model through the entire process from training to something another person could actually use.
+
+I learned how to:
+
+* Build training data for a narrow language model task
+* Fine tune a LLaMA model using LoRA
+* Run a large model on constrained consumer hardware
+* Quantize a model for lower memory usage
+* Serve model inference through FastAPI
+* Design structured outputs for an LLM
+* Connect an AI microservice to a separate full stack application
+* Securely expose a locally hosted model to a deployed application
+* Handle the difference between probabilistic model output and deterministic application behavior
+
+The project helped shift how I thought about AI development. The model itself is only one piece. Making an AI system useful also requires thinking about the data, evaluation, infrastructure, failure modes, integration, and the software around it.
+
+
 to start server: C:\Users\conno\miniconda3\python.exe -m uvicorn server:app --host 127.0.0.1 --port 8000
 
 to open up cloudflare tunnel and allow connections: cloudflared tunnel run ai-api
